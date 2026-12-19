@@ -17,15 +17,24 @@
   .hero { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:16px; }
   .hero .date { font-size:15px; color:var(--sub); }
   .hero .big { font-size:28px; font-weight:700; color:var(--accent); }
-  h2 { font-size:16px; margin:22px 0 8px; }
+  h2 { font-size:16px; margin:22px 0 8px; display:flex; justify-content:space-between; align-items:baseline; }
+  #progress { font-size:13px; font-weight:400; color:var(--sub); }
+  #progress.all { color:var(--ok); font-weight:700; }
   ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
-  li { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; border-top:1px solid var(--line); }
+  li { display:flex; justify-content:space-between; align-items:center; gap:10px; border-top:1px solid var(--line); }
   li:first-child { border-top:none; }
-  .name { font-size:15px; }
+  li.plain { padding:12px 14px; }
+  li label { display:flex; align-items:center; gap:14px; flex:1; padding:14px; cursor:pointer; }
+  li input[type=checkbox] { width:26px; height:26px; flex:none; accent-color:var(--accent); }
+  .name { font-size:16px; }
   .meta { font-size:12px; color:var(--sub); text-align:right; white-space:nowrap; }
+  li.check .meta { padding-right:14px; }
+  li.done .name { text-decoration:line-through; opacity:.45; }
+  li.done .meta { opacity:.45; }
   .days { font-weight:700; font-size:14px; }
   .urgent .days { color:var(--warn); }
   .empty { padding:14px; color:var(--sub); }
+  button.reset { margin-top:10px; background:none; border:1px solid var(--line); color:var(--sub); border-radius:10px; padding:8px 12px; font-size:13px; }
   a.btn { display:block; text-align:center; margin-top:18px; padding:14px; border-radius:12px; background:var(--accent); color:#fff; text-decoration:none; font-weight:700; }
   .note { font-size:12px; color:var(--sub); margin-top:10px; }
 </style>
@@ -41,14 +50,15 @@
     <div class="date" id="countdown"></div>
   </div>
 
-  <h2>今回買う物</h2>
+  <h2><span>今回買う物</span><span id="progress"></span></h2>
   <ul id="need"></ul>
+  <button class="reset" id="reset">チェックを全部はずす</button>
 
   <h2>全商品の在庫(切れそうな順)</h2>
   <ul id="all"></ul>
 
   <a class="btn" id="issueLink" href="#">買い物の記録をつける(Issueを開く)</a>
-  <p class="note">買った物のチェックと「Close」は、Issueの画面で行います。記録されると、このページも1〜2分ほどで自動で更新されます。</p>
+  <p class="note">上のチェックは、買い物中の目印として、このスマホの中だけに保存されます。在庫の記録に反映するには、買い終わってから、Issueの画面で買った物にチェックを入れて「Close」してください。</p>
 </main>
 
 <script>
@@ -64,16 +74,15 @@ function next20th(d) {
   return new Date(d.getFullYear(), d.getMonth()+1, 20);
 }
 
-function addItem(ul, name, right, urgent) {
+function addPlain(ul, name, right, urgent) {
   const li = document.createElement("li");
-  if (urgent) li.className = "urgent";
+  li.className = "plain" + (urgent ? " urgent" : "");
   const n = document.createElement("span"); n.className = "name"; n.textContent = name;
   const m = document.createElement("span"); m.className = "meta"; m.innerHTML = right;
   li.append(n, m); ul.append(li);
 }
 
 async function main() {
-  // 住所(URL)から、GitHubのIssue一覧のリンクを自動で作る
   const host = location.hostname, path = location.pathname.split("/").filter(Boolean);
   if (host.endsWith(".github.io") && path.length) {
     document.getElementById("issueLink").href =
@@ -90,9 +99,14 @@ async function main() {
   const left = dayDiff(buyDate, today);
 
   document.getElementById("buyDate").textContent = fmt(buyDate);
-  document.getElementById("countdown").textContent =
-    left === 0 ? "今日です!" : `あと ${left} 日`;
+  document.getElementById("countdown").textContent = left === 0 ? "今日です!" : `あと ${left} 日`;
   document.getElementById("updated").textContent = `${fmt(today)} 時点`;
+
+  // チェックの保存(このスマホの中だけ。買い物の日付ごとに別々なので、来月は自動でまっさらになる)
+  const KEY = "welkatsu-checked-" + fmt(buyDate);
+  let checked = new Set();
+  try { checked = new Set(JSON.parse(localStorage.getItem(KEY) || "[]")); } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...checked])); } catch (e) {} };
 
   const items = [], check = [];
   for (const [name, cycle, runsOut] of rows) {
@@ -103,20 +117,53 @@ async function main() {
   items.sort((a, b) => a.runsOut - b.runsOut);
 
   const need = document.getElementById("need");
+  const progress = document.getElementById("progress");
   const due = items.filter(i => addDays(i.runsOut, -BUFFER) < following);
-  if (!due.length && !check.length) {
+  const targets = [
+    ...due.map(i => ({ name: i.name, sub: `切れる予定<br>${fmt(i.runsOut)}` })),
+    ...check.map(n => ({ name: n, sub: "在庫を見て決める" })),
+  ];
+
+  function updateProgress() {
+    const done = targets.filter(t => checked.has(t.name)).length;
+    progress.textContent = targets.length ? `${done} / ${targets.length} 買った` : "";
+    progress.className = targets.length && done === targets.length ? "all" : "";
+  }
+
+  if (!targets.length) {
     const li = document.createElement("li"); li.className = "empty";
     li.textContent = "今回は買う物なし 🎉"; need.append(li);
   }
-  for (const i of due) addItem(need, i.name, `切れる予定<br>${fmt(i.runsOut)}`, true);
-  for (const n of check) addItem(need, n, "在庫を見て決める", false);
+  for (const t of targets) {
+    const li = document.createElement("li");
+    li.className = "check" + (checked.has(t.name) ? " done" : "");
+    const label = document.createElement("label");
+    const box = document.createElement("input"); box.type = "checkbox"; box.checked = checked.has(t.name);
+    const nm = document.createElement("span"); nm.className = "name"; nm.textContent = t.name;
+    label.append(box, nm);
+    const meta = document.createElement("span"); meta.className = "meta"; meta.innerHTML = t.sub;
+    li.append(label, meta); need.append(li);
+    box.addEventListener("change", () => {
+      if (box.checked) checked.add(t.name); else checked.delete(t.name);
+      li.classList.toggle("done", box.checked);
+      save(); updateProgress();
+    });
+  }
+  updateProgress();
+
+  document.getElementById("reset").addEventListener("click", () => {
+    checked.clear(); save();
+    need.querySelectorAll("input[type=checkbox]").forEach(b => { b.checked = false; });
+    need.querySelectorAll("li.check").forEach(l => l.classList.remove("done"));
+    updateProgress();
+  });
 
   const all = document.getElementById("all");
   for (const i of items) {
     const rest = dayDiff(i.runsOut, today);
-    const label = rest < 0 ? `<span class="days">${-rest}日前に切れ予定</span>` :
-                  `あと<span class="days"> ${rest} </span>日`;
-    addItem(all, i.name, `${label}<br>${fmt(i.runsOut)}`, rest <= 14);
+    const lab = rest < 0 ? `<span class="days">${-rest}日前に切れ予定</span>` :
+                `あと<span class="days"> ${rest} </span>日`;
+    addPlain(all, i.name, `${lab}<br>${fmt(i.runsOut)}`, rest <= 14);
   }
 }
 main().catch(e => { document.getElementById("updated").textContent = "読み込みに失敗しました: " + e; });
