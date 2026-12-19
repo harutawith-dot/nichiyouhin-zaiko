@@ -1,0 +1,12 @@
+{
+  "name": "ウェル活 在庫管理",
+  "short_name": "ウェル活",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#e8590c",
+  "theme_color": "#e8590c",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
