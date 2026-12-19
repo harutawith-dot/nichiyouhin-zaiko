@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ウェル活 在庫管理</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --sub:#667085; --line:#e4e7ec; --accent:#e8590c; --ok:#2f9e44; --warn:#f08c00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1218; --card:#1a1f29; --text:#eef0f4; --sub:#9aa3b2; --line:#2a313d; --accent:#ff8a4c; --ok:#51cf66; --warn:#ffa94d; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; line-height:1.6; }
+  main { max-width:640px; margin:0 auto; padding:16px 14px 48px; }
+  h1 { font-size:20px; margin:8px 0 2px; }
+  .sub { color:var(--sub); font-size:13px; margin:0 0 16px; }
+  .hero { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:16px; }
+  .hero .date { font-size:15px; color:var(--sub); }
+  .hero .big { font-size:28px; font-weight:700; color:var(--accent); }
+  h2 { font-size:16px; margin:22px 0 8px; }
+  ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  li { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; border-top:1px solid var(--line); }
+  li:first-child { border-top:none; }
+  .name { font-size:15px; }
+  .meta { font-size:12px; color:var(--sub); text-align:right; white-space:nowrap; }
+  .days { font-weight:700; font-size:14px; }
+  .urgent .days { color:var(--warn); }
+  .empty { padding:14px; color:var(--sub); }
+  a.btn { display:block; text-align:center; margin-top:18px; padding:14px; border-radius:12px; background:var(--accent); color:#fff; text-decoration:none; font-weight:700; }
+  .note { font-size:12px; color:var(--sub); margin-top:10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🛒 ウェル活 在庫管理</h1>
+  <p class="sub" id="updated">読み込み中…</p>
+
+  <div class="hero">
+    <div class="date">次のウェル活(毎月20日)</div>
+    <div class="big" id="buyDate">-</div>
+    <div class="date" id="countdown"></div>
+  </div>
+
+  <h2>今回買う物</h2>
+  <ul id="need"></ul>
+
+  <h2>全商品の在庫(切れそうな順)</h2>
+  <ul id="all"></ul>
+
+  <a class="btn" id="issueLink" href="#">買い物の記録をつける(Issueを開く)</a>
+  <p class="note">買った物のチェックと「Close」は、Issueの画面で行います。記録されると、このページも1〜2分ほどで自動で更新されます。</p>
+</main>
+
+<script>
+const BUFFER = 5; // 切れる5日前までに買う
+const pad = n => String(n).padStart(2, "0");
+const fmt = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const parse = s => { const [y,m,d] = s.split("-").map(Number); return new Date(y, m-1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
+const dayDiff = (a, b) => Math.round((a - b) / 86400000);
+
+function next20th(d) {
+  if (d.getDate() <= 20) return new Date(d.getFullYear(), d.getMonth(), 20);
+  return new Date(d.getFullYear(), d.getMonth()+1, 20);
+}
+
+function addItem(ul, name, right, urgent) {
+  const li = document.createElement("li");
+  if (urgent) li.className = "urgent";
+  const n = document.createElement("span"); n.className = "name"; n.textContent = name;
+  const m = document.createElement("span"); m.className = "meta"; m.innerHTML = right;
+  li.append(n, m); ul.append(li);
+}
+
+async function main() {
+  // 住所(URL)から、GitHubのIssue一覧のリンクを自動で作る
+  const host = location.hostname, path = location.pathname.split("/").filter(Boolean);
+  if (host.endsWith(".github.io") && path.length) {
+    document.getElementById("issueLink").href =
+      `https://github.com/${host.replace(".github.io","")}/${path[0]}/issues`;
+  }
+
+  const res = await fetch("items.csv?t=" + Date.now(), { cache: "no-store" });
+  const text = (await res.text()).replace(/^\uFEFF/, "");
+  const rows = text.trim().split(/\r?\n/).slice(1).map(l => l.split(","));
+
+  const today = new Date(); today.setHours(0,0,0,0);
+  const buyDate = next20th(today);
+  const following = next20th(addDays(buyDate, 1));
+  const left = dayDiff(buyDate, today);
+
+  document.getElementById("buyDate").textContent = fmt(buyDate);
+  document.getElementById("countdown").textContent =
+    left === 0 ? "今日です!" : `あと ${left} 日`;
+  document.getElementById("updated").textContent = `${fmt(today)} 時点`;
+
+  const items = [], check = [];
+  for (const [name, cycle, runsOut] of rows) {
+    if (!name) continue;
+    if (!cycle || !runsOut) { check.push(name); continue; }
+    items.push({ name, cycle: +cycle, runsOut: parse(runsOut) });
+  }
+  items.sort((a, b) => a.runsOut - b.runsOut);
+
+  const need = document.getElementById("need");
+  const due = items.filter(i => addDays(i.runsOut, -BUFFER) < following);
+  if (!due.length && !check.length) {
+    const li = document.createElement("li"); li.className = "empty";
+    li.textContent = "今回は買う物なし 🎉"; need.append(li);
+  }
+  for (const i of due) addItem(need, i.name, `切れる予定<br>${fmt(i.runsOut)}`, true);
+  for (const n of check) addItem(need, n, "在庫を見て決める", false);
+
+  const all = document.getElementById("all");
+  for (const i of items) {
+    const rest = dayDiff(i.runsOut, today);
+    const label = rest < 0 ? `<span class="days">${-rest}日前に切れ予定</span>` :
+                  `あと<span class="days"> ${rest} </span>日`;
+    addItem(all, i.name, `${label}<br>${fmt(i.runsOut)}`, rest <= 14);
+  }
+}
+main().catch(e => { document.getElementById("updated").textContent = "読み込みに失敗しました: " + e; });
+</script>
+</body>
+</html>
