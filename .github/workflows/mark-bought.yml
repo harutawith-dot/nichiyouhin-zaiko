@@ -1,0 +1,24 @@
+name: 買い物完了を記録する
+on:
+  issues:
+    types: [closed]
+permissions:
+  contents: write
+jobs:
+  update:
+    if: startsWith(github.event.issue.title, '🛒')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 在庫の記録を更新
+        env:
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: python3 scripts/apply_purchase.py
+      - name: 保存
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add items.csv
+          git diff --cached --quiet || git commit -m "買い物の記録を更新"
+          git push
