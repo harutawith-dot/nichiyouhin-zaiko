@@ -1,0 +1,19 @@
+name: 毎月19日にウェル活リストを作る
+on:
+  schedule:
+    - cron: "0 0 19 * *"
+  workflow_dispatch:
+permissions:
+  issues: write
+  contents: read
+jobs:
+  make-list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: リスト作成
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DATE=$(python3 scripts/make_list.py)
+          gh issue create --title "🛒 ウェル活 ${DATE} の買い物リスト" --body-file list.md
