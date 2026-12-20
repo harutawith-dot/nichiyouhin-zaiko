@@ -1,0 +1,33 @@
+name: スマホからの商品の追加・変更
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: write
+  issues: write
+jobs:
+  edit:
+    if: startsWith(github.event.issue.title, '[ウェル活]') && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 反映する
+        id: apply
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: python3 scripts/phone_action.py > result.txt 2>&1 || echo "failed=1" >> "$GITHUB_OUTPUT"
+      - name: 保存
+        if: steps.apply.outputs.failed != '1'
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add items.csv
+          git diff --cached --quiet || git commit -m "スマホから商品を更新"
+          git push
+      - name: 結果を書いて閉じる
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue comment "${{ github.event.issue.number }}" --body-file result.txt
+          gh issue close "${{ github.event.issue.number }}"
