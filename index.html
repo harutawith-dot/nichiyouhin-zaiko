@@ -44,6 +44,15 @@
   button.reset { margin-top:10px; background:none; border:1px solid var(--line); color:var(--sub); border-radius:10px; padding:8px 12px; font-size:13px; }
   a.btn { display:block; text-align:center; margin-top:18px; padding:14px; border-radius:12px; background:var(--accent); color:#fff; text-decoration:none; font-weight:700; }
   .note { font-size:12px; color:var(--sub); margin-top:10px; }
+
+  details.edit { margin-top:22px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:4px 14px; }
+  details.edit summary { cursor:pointer; padding:12px 0; font-weight:700; }
+  .form label { display:block; font-size:13px; color:var(--sub); margin:10px 0 0; }
+  .form input, .form select { display:block; width:100%; margin-top:4px; padding:11px; font-size:16px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--text); }
+  .form .row { display:flex; gap:10px; margin:16px 0 4px; }
+  .form button { flex:1; padding:13px; font-size:15px; font-weight:700; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+  .form button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .form button.danger { color:#e03131; }
 </style>
 </head>
 <body>
@@ -63,6 +72,27 @@
 
   <h2>全商品の在庫(切れそうな順)</h2>
   <ul id="all"></ul>
+
+  <details class="edit">
+    <summary>＋ 商品の追加・変更・削除</summary>
+    <div class="form">
+      <label>商品名<input id="fName" list="fNames" placeholder="例: キッチンペーパー" autocomplete="off"></label>
+      <datalist id="fNames"></datalist>
+      <label>何日もつ?(日数。変えないなら空欄)<input id="fCycle" type="number" inputmode="numeric" min="1" placeholder="例: 30"></label>
+      <label>今の状態
+        <select id="fMode">
+          <option value="buy">これから買う(次の買い物リストに出す)</option>
+          <option value="bought">もう買った(今日から日数を数え始める)</option>
+          <option value="keep">日付はそのまま(日数だけ直す)</option>
+        </select>
+      </label>
+      <div class="row">
+        <button id="fSave" class="primary">追加・更新</button>
+        <button id="fDel" class="danger">削除</button>
+      </div>
+      <p class="note">ボタンを押すとGitHubの画面が開きます。そこで緑の「Submit new issue」を押すと、1〜2分ほどで反映されます。</p>
+    </div>
+  </details>
 
   <a class="btn" id="issueLink" href="#">買い物の記録をつける(Issueを開く)</a>
   <p class="note">上のチェックは、買い物中の目印として、このスマホの中だけに保存されます。在庫の記録に反映するには、買い終わってから、Issueの画面で買った物にチェックを入れて「Close」してください。</p>
@@ -89,15 +119,25 @@ function addPlain(ul, name, right, urgent) {
   li.append(n, m); ul.append(li);
 }
 
-async function main() {
-  const host = location.hostname, path = location.pathname.split("/").filter(Boolean);
-  if (host.endsWith(".github.io") && path.length) {
-    document.getElementById("issueLink").href =
-      `https://github.com/${host.replace(".github.io","")}/${path[0]}/issues`;
-  }
+const _h = location.hostname, _p = location.pathname.split("/").filter(Boolean);
+const REPO = (_h.endsWith(".github.io") && _p.length)
+  ? `${_h.replace(".github.io","")}/${_p[0]}` : "harutawith-dot/nichiyouhin-zaiko";
 
-  const res = await fetch("items.csv?t=" + Date.now(), { cache: "no-store" });
-  const text = (await res.text()).replace(/^\uFEFF/, "");
+// まずGitHubから最新のitems.csvを直接取り、だめなら同じ場所のファイルを読む
+async function loadCsv() {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/contents/items.csv?t=${Date.now()}`,
+      { headers: { Accept: "application/vnd.github.raw+json" }, cache: "no-store" });
+    if (r.ok) return await r.text();
+  } catch (e) {}
+  const r2 = await fetch("items.csv?t=" + Date.now(), { cache: "no-store" });
+  return await r2.text();
+}
+
+async function main() {
+  document.getElementById("issueLink").href = `https://github.com/${REPO}/issues`;
+
+  const text = (await loadCsv()).replace(/^\uFEFF/, "");
   const rows = text.trim().split(/\r?\n/).slice(1).map(l => l.split(","));
 
   const today = new Date(); today.setHours(0,0,0,0);
@@ -172,6 +212,43 @@ async function main() {
                 `あと<span class="days"> ${rest} </span>日`;
     addPlain(all, i.name, `${lab}<br>${fmt(i.runsOut)}`, rest <= 14);
   }
+
+  // ---- 商品の追加・変更・削除(GitHubの新規Issue画面を、記入済みで開く) ----
+  const known = new Map(rows.filter(r => r[0]).map(r => [r[0], { cycle: r[1] || "", runsOut: r[2] || "" }]));
+  const dl = document.getElementById("fNames");
+  for (const n of known.keys()) { const o = document.createElement("option"); o.value = n; dl.append(o); }
+  const clean = v => v.replace(/[,\r\n"]/g, "、").trim();
+  const openIssue = (title, lines) => {
+    const body = lines.join("\n") + "\n\n(このまま緑の「Submit new issue」を押してください)";
+    location.href = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  };
+
+  document.getElementById("fSave").addEventListener("click", () => {
+    const name = clean(document.getElementById("fName").value);
+    if (!name) { alert("商品名を入れてください"); return; }
+    const cycle = document.getElementById("fCycle").value.trim();
+    if (cycle && !/^\d+$/.test(cycle)) { alert("日数は数字で入れてください"); return; }
+    const mode = document.getElementById("fMode").value;
+    const ex = known.get(name);
+    const effCycle = cycle || (ex && ex.cycle) || "";
+    let runsOut = "";
+    if (mode === "buy") {
+      runsOut = fmt(today);
+    } else if (mode === "bought") {
+      if (!effCycle) { alert("「もう買った」にするには、日数が必要です。日数を入れてください"); return; }
+      const old = ex && ex.runsOut ? parse(ex.runsOut) : today;
+      runsOut = fmt(addDays(old > today ? old : today, +effCycle));
+    }
+    openIssue(`[ウェル活] 追加・更新: ${name}`,
+      ["action: save", `name: ${name}`, `cycle_days: ${cycle}`, `runs_out: ${runsOut}`]);
+  });
+
+  document.getElementById("fDel").addEventListener("click", () => {
+    const name = clean(document.getElementById("fName").value);
+    if (!name) { alert("削除する商品名を入れてください"); return; }
+    if (!confirm(`「${name}」を一覧から削除しますか?`)) return;
+    openIssue(`[ウェル活] 削除: ${name}`, ["action: remove", `name: ${name}`]);
+  });
 }
 main().catch(e => { document.getElementById("updated").textContent = "読み込みに失敗しました: " + e; });
 </script>
